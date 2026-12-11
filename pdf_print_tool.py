@@ -32,34 +32,37 @@ def list_printers():
 
 
 def print_with_gdi(path, page_indices, copies, printer_name):
-    """Рендерит страницы и печатает их напрямую через драйвер принтера."""
+    """Рендерит страницы и печатает их напрямую через драйвер принтера.
+    Копии идут подряд: 1 1 2 2 3 3..., а не 1 2 3... 1 2 3..."""
     doc = pdfium.PdfDocument(path)
     try:
-        for _ in range(copies):
-            hdc = win32ui.CreateDC()
-            hdc.CreatePrinterDC(printer_name)
-            hdc.StartDoc(os.path.basename(path))
-            try:
-                for idx in page_indices:
-                    page = doc[idx]
-                    dpi = max(hdc.GetDeviceCaps(win32con.LOGPIXELSX), 72)
-                    bitmap = page.render(scale=dpi / 72)
-                    img = bitmap.to_pil().convert("RGB")
+        hdc = win32ui.CreateDC()
+        hdc.CreatePrinterDC(printer_name)
+        hdc.StartDoc(os.path.basename(path))
+        try:
+            for idx in page_indices:
+                page = doc[idx]
+                dpi = max(hdc.GetDeviceCaps(win32con.LOGPIXELSX), 72)
+                bitmap = page.render(scale=dpi / 72)
+                img = bitmap.to_pil().convert("RGB")
+                dib = ImageWin.Dib(img)
 
+                avail_w = hdc.GetDeviceCaps(win32con.HORZRES)
+                avail_h = hdc.GetDeviceCaps(win32con.VERTRES)
+                ratio = min(avail_w / img.width, avail_h / img.height)
+                w = int(img.width * ratio)
+                h = int(img.height * ratio)
+                x = (avail_w - w) // 2
+                y = (avail_h - h) // 2
+
+                # Все копии этой страницы подряд
+                for _ in range(copies):
                     hdc.StartPage()
-                    dib = ImageWin.Dib(img)
-                    avail_w = hdc.GetDeviceCaps(win32con.HORZRES)
-                    avail_h = hdc.GetDeviceCaps(win32con.VERTRES)
-                    ratio = min(avail_w / img.width, avail_h / img.height)
-                    w = int(img.width * ratio)
-                    h = int(img.height * ratio)
-                    x = (avail_w - w) // 2
-                    y = (avail_h - h) // 2
                     dib.draw(hdc.GetHandleAttrib(), (x, y, x + w, y + h))
                     hdc.EndPage()
-            finally:
-                hdc.EndDoc()
-                hdc.DeleteDC()
+        finally:
+            hdc.EndDoc()
+            hdc.DeleteDC()
     finally:
         doc.close()
 
