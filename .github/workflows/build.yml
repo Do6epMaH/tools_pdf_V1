@@ -13,10 +13,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Установка зависимостей
-        run: pip install pypdf pypdfium2 pywin32 pillow pyinstaller
+        run: pip install pypdf pypdfium2 pywin32 pyinstaller
       - name: Сборка EXE
         run: >
-          pyinstaller --onefile pdf_print_tool.py
+          pyinstaller --onefile --windowed
           --collect-all pypdfium2
           --hidden-import win32print --hidden-import win32ui --hidden-import win32con
           pdf_print_tool.py
