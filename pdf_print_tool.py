@@ -1,9 +1,11 @@
 import io
 import os
+import sys
+import json
 import shutil
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 import win32print                    # pip install pywin32
 import win32ui
 import win32con
@@ -74,6 +76,42 @@ def send_to_printer(path, page_indices, copies, printer_name):
     print_with_gdi(path, page_indices, copies, printer_name)
 
 
+# ---------- настройки слотов ----------
+
+def config_path():
+    """Файл настроек рядом с программой (или в домашней папке, если туда нельзя писать)."""
+    if getattr(sys, "frozen", False):
+        base = os.path.dirname(sys.executable)
+    else:
+        base = os.path.dirname(os.path.abspath(__file__))
+    p = os.path.join(base, "pdf_print_tool_config.json")
+    try:
+        with open(p, "a", encoding="utf-8"):
+            pass
+        return p
+    except OSError:
+        return os.path.join(os.path.expanduser("~"), "pdf_print_tool_config.json")
+
+
+def load_config():
+    try:
+        with open(config_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return {}
+
+
+def save_config(data):
+    try:
+        with open(config_path(), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"Не удалось сохранить настройки: {e}")
+
+
 def default_dir():
     """Начальная папка диалога выбора файла."""
     home = os.path.expanduser("~")
@@ -87,18 +125,32 @@ class App:
         self.path = None
         self.pending_backup = None  # исходник последней печати
         self.printer_var = tk.StringVar()
+        self.config = load_config()
+        self.slots = [self.config.get("slot1", {}), self.config.get("slot2", {})]
+
         root.title("Печать PDF с автоудалением страниц")
-        root.geometry("680x520")
+        root.geometry("700x560")
 
         top = tk.Frame(root)
-        top.pack(pady=10)
+        top.pack(pady=8)
 
-        tk.Button(top, text="Выбрать PDF-файл", font=("Arial", 13),
-                  command=self.choose_file).pack(side="left", padx=5)
+        # Два слота с именами и папками
+        self.slot_buttons = []
+        self.slot_pens = []
+        for i in range(2):
+            row = tk.Frame(top)
+            row.pack(side="left", padx=6)
+            btn = tk.Button(row, text=self.slot_label(i), font=("Arial", 12),
+                            width=24, command=lambda i=i: self.choose_from_slot(i))
+            btn.pack()
+            pen = tk.Button(row, text="✎", font=("Arial", 10), width=3,
+                            command=lambda i=i: self.reconfigure_slot(i))
+            pen.pack(pady=2)
+            self.slot_buttons.append(btn)
+            self.slot_pens.append(pen)
 
-        tk.Button(top, text="Автопечать всего",
-                  font=("Arial", 13),
-                  command=self.auto_print).pack(side="left", padx=5)
+        tk.Button(top, text="Автопечать всего", font=("Arial", 13),
+                  command=self.auto_print).pack(side="left", padx=10)
 
         self.info = tk.Label(root, text="Файл не выбран", font=("Arial", 11))
         self.info.pack(pady=3)
@@ -138,6 +190,77 @@ class App:
         self.log = tk.Text(root, height=14, state="disabled", font=("Courier", 10))
         self.log.pack(fill="both", expand=True, padx=10, pady=10)
 
+    # ---------- слоты ----------
+
+    def slot_label(self, i):
+        s = self.slots[i]
+        if s.get("name"):
+            return f"{i + 1}. {s['name']}"
+        return f"Выбрать файл {i + 1} (настроить)"
+
+    def save_slots(self):
+        self.config["slot1"] = self.slots[0]
+        self.config["slot2"] = self.slots[1]
+        save_config(self.config)
+
+    def choose_from_slot(self, i):
+        """Клик по слоту: открывает выбор PDF в его папке.
+        Если слот ещё не настроен — после выбора спрашивает название и запоминает папку."""
+        folder = self.slots[i].get("folder")
+        if folder and not os.path.isdir(folder):
+            folder = None  # папка удалена или недоступна — начнём с обычного места
+        path = filedialog.askopenfilename(
+            title=f"Выберите PDF-файл ({i + 1})",
+            initialdir=folder or default_dir(),
+            filetypes=[("PDF файлы", "*.pdf")]
+        )
+        if not path:
+            return
+        if not self.slots[i].get("name"):
+            name = simpledialog.askstring(
+                "Название кнопки",
+                "Как назвать эту кнопку? (например: Этикетки ВБ)",
+                parent=self.root
+            )
+            if not name:
+                name = os.path.basename(folder or "Файлы")
+            self.slots[i] = {"name": name, "folder": os.path.dirname(path)}
+            self.save_slots()
+            self.slot_buttons[i].configure(text=self.slot_label(i))
+            self.log_write(f"Слот {i + 1} сохранён: «{name}» -> {os.path.dirname(path)}")
+
+        self.path = path
+        total = self.page_count(path)
+        self.log_write(f"Выбран файл: {path}")
+        self.log_write(f"Страниц в файле: {total}")
+        self.info.configure(text=f"{os.path.basename(path)} — страниц: {total}")
+
+    def reconfigure_slot(self, i):
+        """✎: переименовать слот и/или сменить папку."""
+        current = self.slots[i]
+        name = simpledialog.askstring(
+            "Название кнопки",
+            "Новое название (оставьте пустым, чтобы не менять):",
+            initialvalue=current.get("name", ""),
+            parent=self.root
+        )
+        if name is None:  # нажали «Отмена»
+            return
+        folder = filedialog.askdirectory(
+            title=f"Папка для кнопки {i + 1}",
+            initialdir=current.get("folder") or default_dir()
+        )
+        if folder:
+            self.slots[i]["folder"] = folder
+        if name.strip():
+            self.slots[i]["name"] = name.strip()
+        # Если пользователь снял название — предложим базовое
+        if not self.slots[i].get("name"):
+            self.slots[i]["name"] = os.path.basename(self.slots[i].get("folder", "Файлы")) or "Файлы"
+        self.save_slots()
+        self.slot_buttons[i].configure(text=self.slot_label(i))
+        self.log_write(f"Слот {i + 1} обновлён: «{self.slots[i]['name']}» -> {self.slots[i].get('folder', '')}")
+
     # ---------- служебное ----------
 
     def refresh_printers(self):
@@ -173,20 +296,6 @@ class App:
         return n
 
     # ---------- действия ----------
-
-    def choose_file(self):
-        path = filedialog.askopenfilename(
-            title="Выберите PDF-файл",
-            initialdir=default_dir(),
-            filetypes=[("PDF файлы", "*.pdf")]
-        )
-        if not path:
-            return
-        self.path = path
-        total = self.page_count(path)
-        self.log_write(f"Выбран файл: {path}")
-        self.log_write(f"Страниц в файле: {total}")
-        self.info.configure(text=f"{os.path.basename(path)} — страниц: {total}")
 
     def rewrite_file(self, keep_from, total):
         """Перезаписывает существующий файл: оставляет страницы с keep_from и дальше."""
@@ -262,7 +371,7 @@ class App:
 
     def manual_print(self):
         if not self.path:
-            messagebox.showwarning("Нет файла", "Сначала выберите PDF-файл")
+            messagebox.showwarning("Нет файла", "Сначала выберите PDF-файл кнопкой 1 или 2")
             return
         settings = self.read_settings()
         if settings is None:
@@ -272,7 +381,7 @@ class App:
 
     def auto_print(self):
         if not self.path:
-            messagebox.showwarning("Нет файла", "Сначала выберите PDF-файл")
+            messagebox.showwarning("Нет файла", "Сначала выберите PDF-файл кнопкой 1 или 2")
             return
         settings = self.read_settings()
         if settings is None:
@@ -290,7 +399,6 @@ class App:
             self.log_write(f"ОШИБКА: {e}")
             messagebox.showerror("Ошибка", str(e))
             return
-        # Вопрос про удаление исходника — в главном потоке интерфейса
         self.root.after(0, self.ask_delete_original)
 
     def run_auto(self, count, copies):
@@ -313,7 +421,6 @@ class App:
             self.log_write(f"ОШИБКА: {e}")
             messagebox.showerror("Ошибка", str(e))
             return
-        # Один вопрос в конце всей автопечати
         self.root.after(0, self.ask_delete_original)
 
 if __name__ == "__main__":
