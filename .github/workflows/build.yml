@@ -1,0 +1,27 @@
+name: Build Windows EXE
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Установка зависимостей
+        run: pip install pypdf pypdfium2 pywin32 pyinstaller
+      - name: Сборка EXE
+        run: >
+          pyinstaller --onefile --windowed
+          --collect-all pypdfium2
+          --hidden-import win32print --hidden-import win32ui --hidden-import win32con
+          pdf_print_tool.py
+      - name: Публикация артефакта
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdf_print_tool
+          path: dist/pdf_print_tool.exe
