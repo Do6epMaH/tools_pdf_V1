@@ -16,7 +16,7 @@ jobs:
         run: pip install pypdf pypdfium2 pywin32 pillow pyinstaller
       - name: Сборка EXE
         run: >
-          pyinstaller --onefile --windowed
+          pyinstaller --onefile pdf_print_tool.py
           --collect-all pypdfium2
           --hidden-import win32print --hidden-import win32ui --hidden-import win32con
           pdf_print_tool.py
