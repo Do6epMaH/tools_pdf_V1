@@ -13,7 +13,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Установка зависимостей
-        run: pip install pywin32 pypdfium2 pypdf pillow
+        run: pip install pyinstaller pywin32 pypdfium2 pypdf pillow
       - name: Сборка EXE
         run: >
           pyinstaller --onefile --windowed
